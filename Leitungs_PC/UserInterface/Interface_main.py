@@ -1,24 +1,3 @@
-"""
-Renn-Dashboard - NiceGUI Web-GUI
-==================================
-Nachbau der bereitgestellten UI-Vorlage (4-Spalten Renn-/Rundenzeiten-Anzeige)
-mit NiceGUI.
-
-Korrekturen gegenüber der Vorlage:
-- "ZURÜCK-SETZEN" -> "Zurücksetzen" (falscher Trennstrich entfernt, ist ein
-  zusammengeschriebenes Wort)
-- Einheitliche Groß-/Kleinschreibung bei allen Buttons (nur Substantive groß)
-- Einheitliche Abstände (Gaps/Paddings) zwischen allen Panels, Labels und der
-  Buttonleiste
-- Die Gesamt-Rundenzeit (Standard 05:00) ist jetzt klickbar/editierbar
-- Die Zeitenlisten je Fahrer sind Single-Select (nur ein Eintrag pro Liste
-  gleichzeitig markierbar)
-
-Start:
-    pip install nicegui
-    python renn_dashboard.py
-"""
-
 from __future__ import annotations
 
 from datetime import datetime
