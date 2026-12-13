@@ -39,5 +39,5 @@ def set_time(year, month, day, weekday, hour, minute, second):
 
     i2c.writeto_mem(0x68, 0x00, data)
 
-#set_time(2026, 10, 30, 5, 21, 11, 50)
-#print(get_time())
+set_time(2026, 12, 13, 0, 15, 29, 2)
+print(get_time())

@@ -6,8 +6,8 @@ import time
 # Einstellungen
 # --------------------------------
 
-PINS = [2, 3, 4, 5]
-PIO_FREQ = 2_000_000  # 2 MHz
+PINS = [12, 13, 14, 15]
+PIO_FREQ = 150_000_000  # 150 MHz
 
 # Vier Ergebnislisten
 timestamps = [[], [], [], []]
@@ -92,5 +92,6 @@ while True:
             timestamp = get_timestamp(elapsed_us)
 
             timestamps[i].append(timestamp)
+            print(timestamp)
 
     time.sleep_ms(1)
