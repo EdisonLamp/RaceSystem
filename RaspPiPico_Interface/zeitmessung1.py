@@ -12,6 +12,7 @@ i2c = I2C(0, sda=Pin(20), scl=Pin(21), freq=400000) # realrime module
 PINS = [12, 13, 14, 15] #GPIOs
 PIO_FREQ = 150_000_000  # 150 MHz
 
+RACE_DURATION = 300
 
 # Hilfs Funktionen
 
@@ -131,7 +132,7 @@ class Bahn():
 
 class Race():
     def __init__(self):
-        self.duration = 300
+        self.duration = RACE_DURATION
         self.running = False
         self.stat_time = 0
         
@@ -151,12 +152,14 @@ class Race():
         self.stat_time = time.ticks_us()
         for i in range(4):
             machines[i].active(1)
+        print("<race_started>")
             
-
+            
     def stop(self):
         self.running = False
         for i in range(4):
             machines[i].active(0)
+        print("<race_stoped>")
 
 
     def send_Data(self):
@@ -179,6 +182,19 @@ class Race():
             result = ((result * 31) ^ byte) & mask
         return result
 
+
+
+def set_race_data(race,data):
+    global RACE_DURATION
+    #bereinigung
+    data = data.replace("<set_race_data>","")
+    data = data.replace("</set_race_data>","")
+    data_list = data.split(",")
+    print(data_list)
+    for item in data_list:
+        if "duration" in item:
+            race.duration = int(item.split("=")[1])# set duration for curent race
+            RACE_DURATION = int(item.split("=")[1])
 
 # --------------------------------
 # Haupt Ablauf
@@ -224,7 +240,7 @@ while True:
             main_race.send_Data()
     
     
-    #<race_start> <race_stop> <init_race> <set_race_data>duration=300</set_race_data> <get_race_data>
+    #<race_start> <race_stop> <init_race> <set_race_data>duration=300,</set_race_data> <get_race_data>
     if poll.poll(0):
         buffer = sys.stdin.readline() #lesen des uart buffers
         print("Empfangen:", buffer)
@@ -236,27 +252,13 @@ while True:
                 print("<race_inited>")
             if "race_start" in task:
                 main_race.start()
-                print("<race_started>")
             if "set_race_data" in task:
-                set_race_data(main_race)
+                set_race_data(main_race,task)
                 main_race.send_Data()
             if "race_stop" in task:
                 main_race.stop()
-                print("<race_stoped>")
             if "get_race_data" in task:
                 main_race.send_Data()
             if "set_time_module_to" in task:
                 set_time(*extract_list(task))
     
-
-
-
-#main_race.__init__()
-#main_race.start()
-#main_race.send_Data()
-
-
-# print(gen_check_sum(main_race))
-# save_timeStamp(main_race.Bahnen[1],main_race)
-# print(gen_check_sum(main_race))
-# send_Race_Data(main_race)
