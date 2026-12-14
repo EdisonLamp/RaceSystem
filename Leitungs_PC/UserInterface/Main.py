@@ -1,13 +1,17 @@
 from __future__ import annotations
-
 from datetime import datetime
+from collections.abc import Callable, Iterable
 from typing import Optional
-
+import uart_interface as uart
+import UI
 from nicegui import ui
+import time
 
-# --------------------------------------------------------------------------
-# Hilfsfunktionen
-# --------------------------------------------------------------------------
+#Standart Values
+RACE_DURATION = 300
+connection_established = False
+
+# Hilfs Funktionen
 
 def format_time(seconds: float) -> str:
     """Formatiert Sekunden als '000,00' (3 Stellen, Komma, 2 Nachkommastellen)."""
@@ -21,8 +25,87 @@ def format_mmss(seconds: float) -> str:
     return f"{seconds // 60:02d}:{seconds % 60:02d}"
 
 
+def extarct_data(in_str,key):
+    start_pos = in_str.find(key) + len(key)
+    end_pos = in_str.find(f"/{key}")
+    return str(in_str)[start_pos:end_pos].replace("<","").replace(">","")
+
+
+class Bahn():
+    def __init__(self):
+        self.id = 0
+        self.player = ""
+        self.time_stamps = []
+        self.machine_id =  None
+
+
+class Race():
+    def __init__(self):
+        self.duration = RACE_DURATION
+        self.running = False
+        self.stat_time = 0
+
+        self.Bahnen = {}
+        for i in range(1,5):
+            bahn = Bahn()
+            bahn.id = i
+            bahn.machine_id = i - 1
+            self.Bahnen[i] = bahn
+
+
+    def start(self):
+        self.running = True
+        self.stat_time = time.perf_counter()
+            
+            
+    def stop(self):
+        self.running = False
+
+
+    def gen_check_sum(self, out_len=8):
+        all_vars = ""
+        for bahn in self.Bahnen.values():
+            all_vars += str(vars(bahn))
+        result = 0
+        mask = (1 << out_len) - 1
+
+        for byte in all_vars.encode("utf-8"):
+            result = ((result * 31) ^ byte) & mask
+        return result
+
+main_race = Race()
+
+#sender funktionen
+def race_init():
+    main_race.__init__()
+    uart.to_send = "<race_init>"
+
+
+def race_start():
+    main_race.start()
+    uart.to_send = "<race_start>"
+
+
+def race_stop():
+    main_race.stop()
+    uart.to_send = "<race_stop>"    
+
+
+def get_rc_data():
+    uart.to_send = "<get_race_data>"
+
+
+#ui functions
+def port_selected(port: str) -> bool:
+    global connection_established
+    if uart.select_Com_Port(port):
+        connection_established = True
+        print(f"Gewaehlter Port: {port}")
+        return True
+    return False
+
 # --------------------------------------------------------------------------
-# Fahrer-Panel (eine der 4 Spalten)
+# UI
 # --------------------------------------------------------------------------
 
 class RacerPanel:
@@ -122,7 +205,7 @@ class RacerPanel:
 
 class RaceClock:
     def __init__(self) -> None:
-        self.total_seconds = 5 * 60  # Standard 05:00
+        self.total_seconds = 3 * 60  # Standard 03:00
         self.elapsed_seconds = 0.0
         self.running = False
 
@@ -145,12 +228,23 @@ class RaceClock:
             self.elapsed_seconds = self.total_seconds
             self.running = False
 
-
 # --------------------------------------------------------------------------
 # App
 # --------------------------------------------------------------------------
 
-def build_app() -> None:
+def build_app(
+    ports: Iterable[str] | None = None,
+    on_port_selected: Callable[[str], bool | None] | None = None,
+) -> None:
+    """Erstellt die NiceGUI-Oberfläche.
+
+    Args:
+        ports: COM-Port-Namen, die im Einstellungsdialog angezeigt werden.
+        on_port_selected: Callback für die Auswahl per "Übernehmen".
+            True oder None gilt als Erfolg, False als Fehler.
+    """
+    port_options = list(dict.fromkeys(str(port) for port in (ports or [])))
+
     ui.dark_mode().enable()
 
     ui.add_head_html("""
@@ -262,26 +356,49 @@ def build_app() -> None:
 
     ui.timer(1.0, update_clock)
 
-    # -- Dialog zum Bearbeiten der Rundenzeit ---------------------------------
-    with ui.dialog() as duration_dialog, ui.card():
-        ui.label("Rundenzeit festlegen").classes("text-lg font-bold")
+    # -- Einstellungen -------------------------------------------------------
+    with ui.dialog() as settings_dialog, ui.card():
+        ui.label("Einstellungen").classes("text-lg font-bold")
+
+        ui.label("Rundenzeit").classes("mt-3")
         with ui.row().classes("items-center gap-2"):
             minutes_input = ui.number(label="Minuten", value=5, min=0, max=59).classes("w-24")
             seconds_input = ui.number(label="Sekunden", value=0, min=0, max=59).classes("w-24")
-        with ui.row().classes("justify-end w-full gap-2"):
-            ui.button("Abbrechen", on_click=duration_dialog.close).props("flat")
 
-            def apply_duration() -> None:
-                clock.total_seconds = int(minutes_input.value or 0) * 60 + int(seconds_input.value or 0)
-                duration_label.text = format_mmss(clock.total_seconds)
-                duration_dialog.close()
+        ui.label("COM-Port").classes("mt-3")
+        port_select = ui.select(
+            options=port_options,
+            value=port_options[0] if port_options else None,
+            label="Serielle Schnittstelle",
+            with_input=True,
+        ).classes("w-72")
 
-            ui.button("Übernehmen", on_click=apply_duration).props("color=primary")
+        with ui.row().classes("justify-between w-full items-center gap-2 mt-4"):
+            with ui.row().classes("gap-2"):
+                ui.button("Abbrechen", on_click=settings_dialog.close).props("flat")
 
-    def open_duration_dialog() -> None:
+                def apply_settings() -> None:
+                    clock.total_seconds = int(minutes_input.value or 0) * 60 + int(seconds_input.value or 0)
+                    duration_label.text = format_mmss(clock.total_seconds)
+
+                    port = port_select.value
+                    if not port:
+                        ui.notify("Kein COM-Port ausgewählt", type="warning")
+                    else:
+                        result = on_port_selected(port) if on_port_selected else None
+                        if result is False:
+                            ui.notify(f"Verbindung zu {port} fehlgeschlagen", type="negative")
+                        else:
+                            ui.notify(f"{port} ausgewählt", type="positive")
+
+                    settings_dialog.close()
+
+                ui.button("Übernehmen", on_click=apply_settings).props("color=primary")
+
+    def open_settings_dialog() -> None:
         minutes_input.value = clock.total_seconds // 60
         seconds_input.value = clock.total_seconds % 60
-        duration_dialog.open()
+        settings_dialog.open()
 
     # -- Hauptbereich: Sidebar + 4 Fahrer-Panels -----------------------------
     with ui.row().classes("w-full flex-1 px-6 gap-8 items-start"):
@@ -291,17 +408,19 @@ def build_app() -> None:
             timer_label = ui.label(format_mmss(clock.elapsed_seconds)).classes("round-timer")
             duration_label = ui.label(format_mmss(clock.total_seconds)) \
                 .classes("round-duration") \
-                .on("click", open_duration_dialog)
+                .on("click", open_settings_dialog)
             ui.tooltip("Klicken zum Bearbeiten")
 
         # 4 Fahrer-Panels
         racers = [RacerPanel(i) for i in range(1, 5)]
 
-    def tick(dt: float = 0.1) -> None:
+    def tick(dt: float = 0.25) -> None:
         clock.tick(dt)
-        timer_label.text = format_mmss(clock.elapsed_seconds)
+        formatted_time = format_mmss(clock.elapsed_seconds)
+        if timer_label.text != formatted_time:
+            timer_label.text = formatted_time
 
-    ui.timer(0.1, tick)
+    ui.timer(0.25, tick)
 
     # -- Buttonleiste ----------------------------------------------------------
     def action_delete_entry() -> None:
@@ -331,22 +450,24 @@ def build_app() -> None:
         ui.notify("Rennen beendet", type="warning")
 
     def action_reset_all() -> None:
+        race_init()
         clock.reset()
         timer_label.text = format_mmss(clock.elapsed_seconds)
         for racer in racers:
             racer.reset()
-        ui.notify("Alles zurückgesetzt", type="negative")
+
+
 
     with ui.row().classes("w-full justify-center px-6 pb-4 pt-2"):
         with ui.row().classes("menu-bar gap-4"):
             ui.button("Eintrag löschen", on_click=action_delete_entry) \
                 .props("color=red-9").classes("menu-btn")
             ui.button("Daten laden", on_click=action_load_data) \
-                .props("color=green-8").classes("menu-btn")
+                .props("color=green-8").classes("menu-btn").disable()
             ui.button("Rennen starten", on_click=action_start_race) \
                 .props("color=green-8").classes("menu-btn")
             ui.button("Zeiten speichern", on_click=action_save_times) \
-                .props("color=green-8").classes("menu-btn")
+                .props("color=green-8").classes("menu-btn").disable()
             ui.button("Rennen beenden", on_click=action_end_race) \
                 .props("color=red-9").classes("menu-btn")
             ui.button("Zurücksetzen", on_click=action_reset_all) \
@@ -354,10 +475,74 @@ def build_app() -> None:
 
     # -- Einstellungen (Zahnrad unten rechts) -----------------------------
     with ui.row().classes("fixed bottom-4 right-6"):
-        ui.button(icon="settings", on_click=open_duration_dialog) \
+        ui.button(icon="settings", on_click=open_settings_dialog) \
             .props("flat round color=grey-5")
+        
+
+# empfänger funktionen
+def race_inited():
+    ui.notify("Alles zurückgesetzt", type="negative")
 
 
-build_app()
+def race_started():
+    pass # show notofication
 
-ui.run(title="Renn-Dashboard", dark=True, reload=False)
+
+def race_stoped():
+    pass# show notification
+
+
+def mannage_tm_stmp(data):
+    pass
+
+
+def check_chck_sm(data):
+    pass
+
+
+def mannage_rc_data(data):
+    pass
+
+#-------------------------
+# Haupt ablauf
+#-------------------------
+
+#main loop
+def main_loop():
+    # Daten senden
+    uart.write()
+
+    # Antwort empfangen
+    data = uart.get_buffer()
+    
+
+    if data:
+        print(data)
+        tasks = data.split("><")
+        for task in tasks:
+            if "race_inited" in task:
+                race_inited()
+            if "race_started" in task:
+                race_started()
+            if "race_stoped" in task:
+                race_stoped()    
+            if "tm_stmp" in task:
+                mannage_tm_stmp(task)
+            if "chck_sm" in task:
+                check_chck_sm(task)
+            if "rc_data" in task:
+                mannage_rc_data(task)
+
+
+def main() -> None:
+    build_app(
+        ports=uart.get_available_ports(),
+        on_port_selected=port_selected,
+    )
+    ui.timer(0.1, main_loop)
+    ui.run(title="Renn-Dashboard", dark=True, reload=False)
+
+
+if __name__ in {"__main__", "__mp_main__"}:
+    main()
+
